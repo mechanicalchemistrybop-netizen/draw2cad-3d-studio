@@ -22,7 +22,7 @@ from cad_exporter import generate_fluidcad_script, generate_freecad_script
 BASE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = BASE_DIR / "static"
 MAX_PDF_BYTES = 25 * 1024 * 1024  # 25 MB upload limit
-DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.5-flash").strip() or "gemini-2.5-flash"
+DEFAULT_GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash-lite").strip() or "gemini-3.5-flash-lite"
 GEMINI_MODEL_RE = re.compile(r"^gemini-[a-zA-Z0-9._-]+$")
 
 ALLOWED_PART_TYPES = {"revolve", "flange_pcd", "keyed_bore", "extrude", "box", "cylinder"}

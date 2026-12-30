@@ -605,11 +605,12 @@
         <div class="chips" id="chips"></div>
 
         <div class="row-flex">
-          <input type="text" id="ai-model" list="gemini-models" style="flex:1" placeholder="AI Model (default: gemini-2.5-flash)" aria-label="Gemini Vision model name" />
+          <input type="text" id="ai-model" list="gemini-models" style="flex:1" placeholder="AI Model (default: gemini-3.5-flash-lite)" aria-label="Gemini Vision model name" />
           <datalist id="gemini-models">
-            <option value="gemini-2.5-flash"></option>
-            <option value="gemini-2.5-flash-lite"></option>
-            <option value="gemini-2.5-pro"></option>
+            <option value="gemini-3.5-flash-lite"></option>
+            <option value="gemini-3.5-flash"></option>
+            <option value="gemini-3.1-flash-lite"></option>
+            <option value="gemini-3.1-pro-preview"></option>
             <option value="gemini-flash-latest"></option>
           </datalist>
           <button class="btn primary" id="btn-reparse">Auto-Build</button>
@@ -859,7 +860,7 @@ Be dimensionally faithful to every view, diameter, bore, keyway, PCD bolt circle
   let model = structuredClone(TEMPLATES.coupling);
   let selectedIdx = 0;
   let editorTab = 'params'; // 'params' | 'part' | 'full'
-  let serverInfo = { online: false, geminiConfigured: false, defaultModel: 'gemini-2.5-flash' };
+  let serverInfo = { online: false, geminiConfigured: false, defaultModel: 'gemini-3.5-flash-lite' };
   let uploadedFile = null;
   let pdfDoc = null, pdfPageNum = 1, pdfZoomed = false;
   let toastTimer = null;
@@ -929,7 +930,7 @@ Be dimensionally faithful to every view, diameter, bore, keyway, PCD bolt circle
       serverInfo = {
         online: true,
         geminiConfigured: Boolean(d.geminiConfigured),
-        defaultModel: d.defaultModel || 'gemini-2.5-flash'
+        defaultModel: d.defaultModel || 'gemini-3.5-flash-lite'
       };
       updateConnectionBadge();
     }
@@ -998,8 +999,8 @@ Be dimensionally faithful to every view, diameter, bore, keyway, PCD bolt circle
       showToast('Paste a Gemini API key first.', true);
       return;
     }
-    const modelName = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-2.5-flash';
-    const safeModel = /^gemini-[a-zA-Z0-9._-]+$/.test(modelName) ? modelName : 'gemini-2.5-flash';
+    const modelName = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-3.5-flash-lite';
+    const safeModel = /^gemini-[a-zA-Z0-9._-]+$/.test(modelName) ? modelName : 'gemini-3.5-flash-lite';
     const btn = $('btn-test-key');
     btn.disabled = true;
     btn.textContent = 'Testing...';
@@ -1912,7 +1913,7 @@ export default { meta: MODEL_META, parts: assemblyPlan };
   }
 
   async function callGeminiDirectFromBrowser(apiKey, modelName, pagePngB64, rawText) {
-    const safeModel = /^gemini-[a-zA-Z0-9._-]+$/.test(modelName) ? modelName : 'gemini-2.5-flash';
+    const safeModel = /^gemini-[a-zA-Z0-9._-]+$/.test(modelName) ? modelName : 'gemini-3.5-flash-lite';
     const prompt = rawText
       ? `${UNIVERSAL_VISION_PROMPT}\n\nExtracted PDF text hints (verify visually against drawing):\n${rawText.slice(0, 6000)}`
       : UNIVERSAL_VISION_PROMPT;
@@ -1967,7 +1968,7 @@ export default { meta: MODEL_META, parts: assemblyPlan };
     try {
       const buf = await file.arrayBuffer();
       const targetPage = pageOverride || (pdfDoc && uploadedFile === file ? pdfPageNum : 1);
-      const reqModel = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-2.5-flash';
+      const reqModel = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-3.5-flash-lite';
       const localKey = getActiveGeminiKey();
 
       // Always render locally in PDF.js first so preview & page count are instant
