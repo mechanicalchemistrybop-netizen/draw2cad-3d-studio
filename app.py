@@ -161,14 +161,18 @@ def call_gemini_vision(png_b64: str, raw_text: str, model_name: str, api_key: st
             with urllib.request.urlopen(req2, timeout=120) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
         else:
-            detail = err.read().decode("utf-8", errors="ignore")[:300]
-            raise RuntimeError(f"HTTP {err.code}: {detail}") from err
+            raw_err = err.read().decode("utf-8", errors="ignore")
+            try:
+                msg = json.loads(raw_err).get("error", {}).get("message", raw_err)
+            except Exception:
+                msg = raw_err
+            raise RuntimeError(f"HTTP {err.code}: {str(msg).strip()[:300]}") from err
 
     candidates = data.get("candidates") or []
     if not candidates:
         return None
     parts = (candidates[0].get("content") or {}).get("parts") or []
-    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict) and not p.get("thought"))
     m = re.search(r"\{[\s\S]*\}", text)
     if not m:
         return None

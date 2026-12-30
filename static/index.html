@@ -605,7 +605,13 @@
         <div class="chips" id="chips"></div>
 
         <div class="row-flex">
-          <input type="text" id="ai-model" style="flex:1" placeholder="AI Model (default: gemini-2.5-flash)" aria-label="Gemini Vision model name" />
+          <input type="text" id="ai-model" list="gemini-models" style="flex:1" placeholder="AI Model (default: gemini-2.5-flash)" aria-label="Gemini Vision model name" />
+          <datalist id="gemini-models">
+            <option value="gemini-2.5-flash"></option>
+            <option value="gemini-2.5-flash-lite"></option>
+            <option value="gemini-2.5-pro"></option>
+            <option value="gemini-flash-latest"></option>
+          </datalist>
           <button class="btn primary" id="btn-reparse">Auto-Build</button>
         </div>
 
@@ -613,16 +619,18 @@
           <summary>Gemini Vision AI Settings (Optional — Any Shape)</summary>
           <div class="field" style="margin-top:6px">
             <label for="gemini-key">Gemini API Key (stored only in your browser)</label>
-            <input type="password" id="gemini-key" placeholder="AIza... (optional when server key is set)" autocomplete="off" />
+            <input type="password" id="gemini-key" placeholder="AIza... or AQ... (from Google AI Studio)" autocomplete="off" />
           </div>
           <div class="row-flex" style="margin-top:6px">
             <button class="btn sm primary" id="btn-save-key">Save Key</button>
+            <button class="btn sm" id="btn-test-key">Test Key</button>
             <button class="btn sm" id="btn-clear-key">Clear Key</button>
             <span id="key-status" style="font-size:10px;color:var(--muted)">Offline mode</span>
           </div>
+          <div id="key-feedback" style="display:none;margin-top:6px;padding:5px 7px;border-radius:5px;font-size:10.5px;line-height:1.35"></div>
           <p class="hint">
-            Without an API key, Draw2CAD runs 100% locally in your browser using PDF.js text/dimension parsing &amp; parametric templates.
-            With a key from Google AI Studio, it sends the selected PDF page image directly to Gemini Vision to reconstruct any arbitrary shape.
+            Without an API key (or if credits are depleted), Draw2CAD runs locally in your browser using PDF.js dimension parsing &amp; templates.
+            With an active AI Studio key (<code>AQ...</code> or <code>AIza...</code>), it sends the selected PDF page directly to Gemini Vision.
           </p>
         </details>
       </section>
@@ -927,6 +935,50 @@ Be dimensionally faithful to every view, diameter, bore, keyway, PCD bolt circle
     }
   }).catch(() => {});
 
+  function showKeyFeedback(msg, kind = 'ok') {
+    const el = $('key-feedback');
+    el.style.display = 'block';
+    if (kind === 'ok') {
+      el.style.background = 'rgba(34,197,94,0.14)';
+      el.style.border = '1px solid rgba(34,197,94,0.38)';
+      el.style.color = '#bbf7d0';
+    } else if (kind === 'warn') {
+      el.style.background = 'rgba(245,158,11,0.14)';
+      el.style.border = '1px solid rgba(245,158,11,0.38)';
+      el.style.color = '#fde68a';
+    } else {
+      el.style.background = 'rgba(239,68,68,0.15)';
+      el.style.border = '1px solid rgba(239,68,68,0.42)';
+      el.style.color = '#fecaca';
+    }
+    el.textContent = msg;
+  }
+
+  function formatGeminiHttpError(status, rawText) {
+    let msg = rawText || '';
+    let errStatus = '';
+    try {
+      const parsed = JSON.parse(rawText);
+      if (parsed?.error?.message) msg = parsed.error.message;
+      if (parsed?.error?.status) errStatus = parsed.error.status;
+    } catch {}
+    msg = String(msg).replace(/\s+/g, ' ').trim().slice(0, 260);
+    if (status === 402 || /credits are depleted/i.test(msg)) {
+      return `HTTP 402 (credits depleted): ${msg}`;
+    }
+    if (status === 401) {
+      return `HTTP 401 (${errStatus || 'unauthorized'}): ${msg || 'Invalid or unsupported API key.'}`;
+    }
+    if (status === 429) {
+      return `HTTP 429 (quota/rate limit): ${msg || 'Quota exceeded.'}`;
+    }
+    return `HTTP ${status}${errStatus ? ' ' + errStatus : ''}: ${msg || 'Request failed.'}`;
+  }
+
+  function getActiveGeminiKey() {
+    return $('gemini-key').value.trim() || getSavedGeminiKey();
+  }
+
   $('gemini-key').value = getSavedGeminiKey();
   updateConnectionBadge();
 
@@ -935,11 +987,53 @@ Be dimensionally faithful to every view, diameter, bore, keyway, PCD bolt circle
     if (!v) { showToast('Enter a Gemini API key first.', true); return; }
     try { localStorage.setItem(KEY_STORAGE, v); } catch {}
     updateConnectionBadge();
+    showKeyFeedback('Key saved locally in your browser. Click "Test Key" to verify access & credits.', 'ok');
     showToast('Gemini API key saved locally in this browser.');
   };
+
+  $('btn-test-key').onclick = async () => {
+    const key = getActiveGeminiKey();
+    if (!key) {
+      showKeyFeedback('Paste a Gemini API key first.', 'warn');
+      showToast('Paste a Gemini API key first.', true);
+      return;
+    }
+    const modelName = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-2.5-flash';
+    const safeModel = /^gemini-[a-zA-Z0-9._-]+$/.test(modelName) ? modelName : 'gemini-2.5-flash';
+    const btn = $('btn-test-key');
+    btn.disabled = true;
+    btn.textContent = 'Testing...';
+    showKeyFeedback(`Testing ${safeModel}...`, 'warn');
+    try {
+      const resp = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${safeModel}:generateContent`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        body: JSON.stringify({ contents: [{ parts: [{ text: 'Reply ok' }] }] })
+      });
+      if (resp.ok) {
+        try { localStorage.setItem(KEY_STORAGE, key); } catch {}
+        updateConnectionBadge();
+        showKeyFeedback(`Key verified and ready with ${safeModel}!`, 'ok');
+        showToast(`Gemini key works with ${safeModel}!`);
+      } else {
+        const errMsg = formatGeminiHttpError(resp.status, await resp.text());
+        showKeyFeedback(errMsg, 'err');
+        showToast(errMsg.slice(0, 120), true);
+      }
+    } catch (err) {
+      const msg = `Network error: ${err.message}`;
+      showKeyFeedback(msg, 'err');
+      showToast(msg, true);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = 'Test Key';
+    }
+  };
+
   $('btn-clear-key').onclick = () => {
     $('gemini-key').value = '';
     try { localStorage.removeItem(KEY_STORAGE); } catch {}
+    $('key-feedback').style.display = 'none';
     updateConnectionBadge();
     showToast('Cleared saved Gemini API key.');
   };
@@ -1838,23 +1932,29 @@ export default { meta: MODEL_META, parts: assemblyPlan };
       body: JSON.stringify(body)
     });
     if (resp.status === 400) {
-      delete body.generationConfig.responseMimeType;
-      resp = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify(body)
-      });
+      const errTxt = await resp.text();
+      if (/response_mime_type|responseMimeType|JSON mode/i.test(errTxt)) {
+        delete body.generationConfig.responseMimeType;
+        resp = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+          body: JSON.stringify(body)
+        });
+      } else {
+        throw new Error(formatGeminiHttpError(400, errTxt));
+      }
     }
     if (!resp.ok) {
-      const txt = await resp.text();
-      throw new Error(`HTTP ${resp.status}: ${txt.slice(0, 180)}`);
+      throw new Error(formatGeminiHttpError(resp.status, await resp.text()));
     }
     const data = await resp.json();
     const parts = data?.candidates?.[0]?.content?.parts || [];
-    const text = parts.map(p => p.text || '').join('');
+    const text = parts.filter(p => !p.thought).map(p => p.text || '').join('');
     const match = text.match(/\{[\s\S]*\}/);
-    if (!match) return null;
-    return sanitizeModelClient(JSON.parse(match[0]));
+    if (!match) throw new Error('Gemini returned no valid 3D CAD JSON.');
+    const modelObj = sanitizeModelClient(JSON.parse(match[0]));
+    if (!modelObj) throw new Error('Gemini JSON had no valid parts array.');
+    return modelObj;
   }
 
   async function processPdf(file, pageOverride = null) {
@@ -1862,15 +1962,20 @@ export default { meta: MODEL_META, parts: assemblyPlan };
     chipsEl.textContent = '';
     pdfStatus.textContent = 'Parsing...';
     showBanner(`Loading ${file.name}...`, 'ok');
+    let aiErrorMsg = null;
 
     try {
       const buf = await file.arrayBuffer();
       const targetPage = pageOverride || (pdfDoc && uploadedFile === file ? pdfPageNum : 1);
       const reqModel = $('ai-model').value.trim() || serverInfo.defaultModel || 'gemini-2.5-flash';
-      const localKey = getSavedGeminiKey();
+      const localKey = getActiveGeminiKey();
 
       // Always render locally in PDF.js first so preview & page count are instant
-      pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+      try {
+        pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)) }).promise;
+      } catch (workerErr) {
+        pdfDoc = await pdfjsLib.getDocument({ data: new Uint8Array(buf.slice(0)), disableWorker: true }).promise;
+      }
       $('pdf-wrap').style.display = 'block';
       await renderPdf(targetPage);
 
@@ -1878,13 +1983,13 @@ export default { meta: MODEL_META, parts: assemblyPlan };
       const tc = await activePage.getTextContent();
       const fullText = tc.items.map(i => i.str).join(' ');
 
-      // 1. Try FastAPI server Gemini Vision if server is online with a key (or user entered a key)
-      if (serverInfo.online && (serverInfo.geminiConfigured || localKey || reqModel.startsWith('gemini-'))) {
-        if (serverInfo.geminiConfigured || localKey) {
-          pdfStatus.textContent = `AI (${reqModel})...`;
-          showBanner(`Analyzing page ${pdfPageNum} with ${reqModel} via server...`, 'ok');
-          const headers = { 'X-AI-Model': reqModel, 'X-PDF-Page': String(pdfPageNum) };
-          if (!serverInfo.geminiConfigured && localKey) headers['X-Gemini-Key'] = localKey;
+      // 1. Try FastAPI server Gemini Vision if server is online with a key
+      if (serverInfo.online && (serverInfo.geminiConfigured || localKey)) {
+        pdfStatus.textContent = `AI (${reqModel})...`;
+        showBanner(`Analyzing page ${pdfPageNum} with ${reqModel} via server...`, 'ok');
+        const headers = { 'X-AI-Model': reqModel, 'X-PDF-Page': String(pdfPageNum) };
+        if (!serverInfo.geminiConfigured && localKey) headers['X-Gemini-Key'] = localKey;
+        try {
           const res = await fetch('/api/parse-pdf', { method: 'POST', headers, body: buf });
           const d = await res.json();
           if (d.aiModel && Array.isArray(d.aiModel.parts)) {
@@ -1898,20 +2003,28 @@ export default { meta: MODEL_META, parts: assemblyPlan };
             showToast(`Built ${model.parts.length} parts with Gemini Vision.`);
             return;
           } else if (d.warnings?.length) {
-            showBanner(d.warnings[0], 'warn');
+            aiErrorMsg = d.warnings[0];
           }
+        } catch (err) {
+          aiErrorMsg = `Server error: ${err.message}`;
         }
       }
 
       // 2. Try direct browser Gemini Vision (works on GitHub Pages with no backend!)
       if (!serverInfo.online && localKey) {
         pdfStatus.textContent = `AI (${reqModel})...`;
-        showBanner(`Rendering page ${pdfPageNum} & calling ${reqModel} directly from browser...`, 'ok');
-        const hiVp = activePage.getViewport({ scale: 2.0 });
+        showBanner(`Rendering page ${pdfPageNum} & sending to ${reqModel}...`, 'ok');
+        const baseVp = activePage.getViewport({ scale: 1.0 });
+        const maxSide = Math.max(baseVp.width, baseVp.height, 1);
+        const targetScale = Math.min(2.0, 1800 / maxSide);
+        const hiVp = activePage.getViewport({ scale: Math.max(0.5, targetScale) });
         const off = document.createElement('canvas');
-        off.width = hiVp.width;
-        off.height = hiVp.height;
-        await activePage.render({ canvasContext: off.getContext('2d'), viewport: hiVp }).promise;
+        off.width = Math.round(hiVp.width);
+        off.height = Math.round(hiVp.height);
+        const octx = off.getContext('2d');
+        octx.fillStyle = '#ffffff';
+        octx.fillRect(0, 0, off.width, off.height);
+        await activePage.render({ canvasContext: octx, viewport: hiVp }).promise;
         const b64 = off.toDataURL('image/png').split(',')[1];
         try {
           const aiModel = await callGeminiDirectFromBrowser(localKey, reqModel, b64, fullText);
@@ -1923,11 +2036,14 @@ export default { meta: MODEL_META, parts: assemblyPlan };
             fitCamera();
             pdfStatus.textContent = `AI Built (${model.parts.length} parts)`;
             showBanner(`Gemini Vision reconstructed ${model.parts.length} 3D parts from "${file.name}" (page ${pdfPageNum})!`, 'ok');
+            showKeyFeedback(`Last run succeeded with ${reqModel} (${model.parts.length} parts).`, 'ok');
             showToast(`Built ${model.parts.length} parts with Gemini Vision.`);
             return;
           }
         } catch (err) {
-          showBanner(`Gemini Vision error (${err.message}). Falling back to offline PDF.js parsing.`, 'warn');
+          aiErrorMsg = err.message || 'Unknown Gemini Vision error.';
+          showKeyFeedback(aiErrorMsg, 'err');
+          showToast(aiErrorMsg.slice(0, 120), true);
         }
       }
 
@@ -1945,6 +2061,16 @@ export default { meta: MODEL_META, parts: assemblyPlan };
       const diaNums = [...fullText.matchAll(/(?:[ØøΦ]|DIA\.?)\s*(\d+(?:\.\d+)?)/gi)]
         .map(m => parseFloat(m[1])).filter(n => n > 1 && n < 10000).sort((a, b) => b - a);
       const uniqueDias = [...new Set(diaNums)];
+
+      const finishOffline = (statusText, bannerText, bannerKind) => {
+        if (aiErrorMsg) {
+          pdfStatus.textContent = /402/.test(aiErrorMsg) ? 'AI HTTP 402' : 'AI Error';
+          showBanner(`Gemini AI failed: ${aiErrorMsg} — Offline result: ${bannerText}`, 'err');
+        } else {
+          pdfStatus.textContent = statusText;
+          showBanner(bannerText, bannerKind);
+        }
+      };
 
       if (/COUPLING/i.test(fullText) && /P\.?C\.?D/i.test(fullText)) {
         const maxOD = uniqueDias[0] || 625;
@@ -1967,13 +2093,11 @@ export default { meta: MODEL_META, parts: assemblyPlan };
           };
         }
         selectedIdx = 0; rebuildScene(); syncEditor(); fitCamera();
-        pdfStatus.textContent = `Coupling (${hCnt} holes)`;
-        showBanner(`Detected flanged coupling (${hCnt}×Ø${hDia} on Ø${pcdVal} PCD, bore Ø${boreD}) and built 3D solid.`, 'ok');
+        finishOffline(`Coupling (${hCnt} holes)`, `Detected flanged coupling (${hCnt}×Ø${hDia} on Ø${pcdVal} PCD, bore Ø${boreD}) and built 3D solid.`, 'ok');
       } else if (/SHAFT/i.test(fullText)) {
         model = structuredClone(TEMPLATES.shaft);
         selectedIdx = 0; rebuildScene(); syncEditor(); fitCamera();
-        pdfStatus.textContent = 'Built Shaft';
-        showBanner(`Detected stepped shaft drawing "${file.name}". Adjust steps in the Parts Tree or enable Gemini Vision AI for exact dimensions.`, 'ok');
+        finishOffline('Built Shaft', `Detected stepped shaft drawing "${file.name}". Adjust steps in the Parts Tree or use an active Gemini API key for exact dimensions.`, 'ok');
       } else if (/FLANGE/i.test(fullText) && uniqueDias.length >= 1) {
         const od = uniqueDias[0];
         const id = uniqueDias[uniqueDias.length - 1] < od * 0.85 ? uniqueDias[uniqueDias.length - 1] : Math.round(od * 0.5);
@@ -1988,13 +2112,11 @@ export default { meta: MODEL_META, parts: assemblyPlan };
           ]
         };
         selectedIdx = 0; rebuildScene(); syncEditor(); fitCamera();
-        pdfStatus.textContent = `Flange Ø${od}`;
-        showBanner(`Extracted flange Ø${od} / Ø${id} (${hCnt}×Ø${hDia} PCD ${pcdVal}). Fine-tune thickness in Params.`, 'ok');
+        finishOffline(`Flange Ø${od}`, `Extracted flange Ø${od} / Ø${id} (${hCnt}×Ø${hDia} PCD ${pcdVal}). Fine-tune thickness in Params.`, 'ok');
       } else if (/BRACKET|HOUSING/i.test(fullText)) {
         model = structuredClone(/HOUSING/i.test(fullText) ? TEMPLATES.housing : TEMPLATES.bracket);
         selectedIdx = 0; rebuildScene(); syncEditor(); fitCamera();
-        pdfStatus.textContent = /HOUSING/i.test(fullText) ? 'Built Housing' : 'Built Bracket';
-        showBanner(`Detected bracket/housing drawing "${file.name}". Open Gemini Vision AI Settings for exact shape extraction.`, 'warn');
+        finishOffline(/HOUSING/i.test(fullText) ? 'Built Housing' : 'Built Bracket', `Detected bracket/housing drawing "${file.name}".`, 'warn');
       } else if (uniqueDias.length >= 2) {
         const od = uniqueDias[0];
         const id = uniqueDias[1] < od * 0.9 ? uniqueDias[1] : 0;
@@ -2005,15 +2127,14 @@ export default { meta: MODEL_META, parts: assemblyPlan };
           ]
         };
         selectedIdx = 0; rebuildScene(); syncEditor(); fitCamera();
-        pdfStatus.textContent = `Extracted Ø${od}`;
-        showBanner(`Extracted diameters Ø${od} & Ø${id} from "${file.name}". For exact arbitrary 3D reconstruction, add a Gemini API key in AI Settings.`, 'warn');
+        finishOffline(`Extracted Ø${od}`, `Extracted diameters Ø${od} & Ø${id} from "${file.name}".`, 'warn');
       } else {
-        pdfStatus.textContent = `Rendered (${tc.items.length} txt)`;
-        showBanner(`Rendered "${file.name}" (${pdfDoc.numPages} page${pdfDoc.numPages > 1 ? 's' : ''}). Add a Gemini API key in AI Settings for automatic any-shape 3D reconstruction, or build with primitives below.`, 'warn');
+        finishOffline(`Rendered (${tc.items.length} txt)`, `Rendered "${file.name}" (${pdfDoc.numPages} page${pdfDoc.numPages > 1 ? 's' : ''}). Add an active Gemini API key in AI Settings for any-shape 3D reconstruction, or build with primitives below.`, 'warn');
       }
     } catch (e) {
       pdfStatus.textContent = 'Error';
       showBanner('PDF load error: ' + e.message, 'err');
+      showToast('PDF load error: ' + e.message, true);
     }
   }
 
