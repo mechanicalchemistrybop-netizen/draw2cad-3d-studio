@@ -1,0 +1,10 @@
+services:
+  - type: web
+    name: draw2cad-3d-studio
+    runtime: docker
+    plan: free
+    envVars:
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GEMINI_MODEL
+        value: gemini-2.5-flash

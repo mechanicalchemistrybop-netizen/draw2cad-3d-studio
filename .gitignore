@@ -1,0 +1,6 @@
+__pycache__/
+*.pyc
+.env
+*.step
+*.stl
+.DS_Store
